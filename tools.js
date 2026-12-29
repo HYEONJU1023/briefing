@@ -5,8 +5,8 @@ let state={todos:[],marks:{},memo:'',due:0,draftMinutes:0},active=0;
 function save(){send('save',state)}
 function restore(data){Object.assign(state,data);$id('memo').value=state.memo;renderTodos();drawMonth();state.due=0;state.draftMinutes=0;initPomo()}
 function showTab(i){active=i;document.querySelectorAll('section').forEach((el,n)=>el.hidden=n!==i);$id('titleText').textContent=names[i];if(i===0)$id('todo').focus();if(i===3)$id('memo').focus();if(typeof markTab==='function')markTab(i);if(i===2)loadBriefing();if(i===4&&typeof drawPomo==='function')drawPomo()}
-// 가나디를 클릭해 나오는 메뉴는 exe 안에 있어 예전 번호(할 일0 계산기1 달력2 메모3 타임어택4)로 온다. 지금 탭 번호로 바꿔 준다.
-function openTool(n){showTab([0,2,1,3,4][n]??0)}
+// 가나디를 클릭해 나오는 메뉴(exe 안의 글자와 순서도 탭과 같게 고쳐 둠)의 번호가 그대로 탭 번호다.
+function openTool(n){showTab(n>=0&&n<5?n:0)}
 function renderTodos(){let list=$id('list');list.replaceChildren();state.todos.forEach((item,i)=>{let li=document.createElement('li'),box=document.createElement('input'),label=document.createElement('label'),del=document.createElement('button');li.classList.toggle('done',item.done);box.type='checkbox';box.id='task'+i;box.checked=item.done;label.htmlFor=box.id;label.textContent=item.text;del.textContent='×';del.setAttribute('aria-label',item.text+' 삭제');box.onchange=()=>{item.done=box.checked;save();renderTodos()};del.onclick=()=>{state.todos.splice(i,1);save();renderTodos()};li.append(box,label,del);list.append(li)});$id('count').textContent=state.todos.length?'완료 '+state.todos.filter(t=>t.done).length+' / '+state.todos.length:'아직 등록한 할 일이 없어요.'}
 $id('add').onsubmit=e=>{e.preventDefault();let text=$id('todo').value.trim();if(!text)return;state.todos.push({text,done:false});$id('todo').value='';save();renderTodos()};
 $id('memo').oninput=e=>{state.memo=e.target.value;save()};
