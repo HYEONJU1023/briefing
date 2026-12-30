@@ -299,7 +299,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 setInterval(()=>{if(document.visibilityState==='visible')syncNow()},60000);
 syncLabel();
 
-/* ---- 메모: 제목을 붙인 메모 여러 장을 탭으로 오간다. 탭 이름은 제목, 제목이 없으면 본문 첫 줄 ---- */
+/* ---- 메모: 제목을 붙인 메모 여러 장을 탭으로 오간다. 탭 이름은 제목, 제목이 없으면 본문 첫 줄. 탭은 끌거나 ‹ › 로 옮긴다 ---- */
 let delTimer=0;
 const curNote=()=>state.notes.find(n=>n.id===state.noteId);
 const noteLabel=n=>n.title||n.text.trim().split('\n')[0].slice(0,14)||'새 메모';
@@ -311,11 +311,12 @@ function initNotes(){
  drawNotes();
 }
 function drawNoteTabs(){
- const box=$id('noteTabs');box.replaceChildren();
+ const box=$id('noteTabs');dropDrag();box.replaceChildren();
  state.notes.forEach(n=>{
   const b=el('button',n.id===state.noteId?'main':'',noteLabel(n));
   b.setAttribute('role','tab');b.setAttribute('aria-selected',n.id===state.noteId);
-  b.onclick=()=>{state.noteId=n.id;send('save',state);drawNotes();$id('memo').focus()};box.append(b);
+  b.dataset.id=n.id;
+  b.onclick=()=>{if(dragJustEnded)return;state.noteId=n.id;send('save',state);drawNotes();$id('memo').focus()};box.append(b);
  });
  const add=el('button','','＋');add.setAttribute('aria-label','새 메모');
  add.onclick=()=>{const n=curNote();if(!n||n.title||n.text)newNote();drawNotes();$id('noteTitle').focus()};
@@ -353,4 +354,53 @@ $id('noteDel').onclick=()=>{
  const i=state.notes.indexOf(n);state.notes.splice(i,1);
  state.noteId=(state.notes[i]||state.notes[i-1]||{id:''}).id;save();drawNotes();
 };
+/* ---- 메모 탭 끌어서 옮기기: 마우스는 그대로 끌고, 손가락은 길게 누른 뒤 끈다 (짧게 밀면 탭 줄이 옆으로 넘어간다) ---- */
+let drag=null,dragJustEnded=false;
+const noteBox=$id('noteTabs');
+function dropDrag(){if(drag){clearTimeout(drag.timer);drag=null}}
+function startDrag(){
+ if(!drag)return;
+ drag.active=true;drag.grab=drag.x-drag.el.getBoundingClientRect().left;drag.el.classList.add('dragging');
+ try{drag.el.setPointerCapture(drag.pid)}catch(e){}
+ if(drag.touch&&navigator.vibrate)navigator.vibrate(12);
+}
+noteBox.addEventListener('pointerdown',e=>{
+ const b=e.target.closest('button[data-id]');
+ if(!b||e.button||drag)return;
+ drag={el:b,pid:e.pointerId,x:e.clientX,y:e.clientY,touch:e.pointerType!=='mouse',active:false,timer:0};
+ if(drag.touch)drag.timer=setTimeout(startDrag,350);
+});
+noteBox.addEventListener('pointermove',e=>{
+ if(!drag||e.pointerId!==drag.pid)return;
+ if(!drag.active){
+  const far=Math.hypot(e.clientX-drag.x,e.clientY-drag.y);
+  if(drag.touch){if(far>8)dropDrag()}else if(far>6)startDrag();
+  if(!drag||!drag.active)return;
+ }
+ const t=drag.el,edge=noteBox.getBoundingClientRect(),center=x=>{const r=x.getBoundingClientRect();return r.left+r.width/2};
+ if(e.clientX<edge.left+28)noteBox.scrollLeft-=10;else if(e.clientX>edge.right-28)noteBox.scrollLeft+=10;
+ // 끌고 있는 탭의 가운데가 옆 탭의 가운데를 넘으면 자리를 바꾼다
+ t.style.transform='';
+ const mid=e.clientX-drag.grab+t.offsetWidth/2;
+ let side;
+ while((side=t.previousElementSibling)&&mid<center(side))noteBox.insertBefore(t,side);
+ while((side=t.nextElementSibling)&&side.dataset.id&&mid>center(side))noteBox.insertBefore(side,t);
+ t.style.transform='translateX('+(e.clientX-drag.grab-t.getBoundingClientRect().left)+'px)';
+});
+function endDrag(e,commit){
+ if(!drag||e.pointerId!==drag.pid)return;
+ const was=drag;dropDrag();
+ if(!was.active)return;                                    // 끌지 않았으면 그냥 탭을 누른 것
+ dragJustEnded=true;setTimeout(()=>{dragJustEnded=false},0);
+ if(commit){
+  const ids=[...noteBox.querySelectorAll('button[data-id]')].map(b=>b.dataset.id);
+  const moved=ids.map(id=>state.notes.find(n=>n.id===id)).filter(Boolean);
+  if(moved.length===state.notes.length&&!same(ids,state.notes.map(n=>n.id))){state.notes=moved;save()}
+ }
+ drawNotes();
+}
+noteBox.addEventListener('pointerup',e=>endDrag(e,true));
+noteBox.addEventListener('pointercancel',e=>endDrag(e,false));
+noteBox.addEventListener('touchmove',e=>{if(drag&&drag.active)e.preventDefault()},{passive:false});
+noteBox.addEventListener('contextmenu',e=>{if(e.target.closest('button[data-id]'))e.preventDefault()});
 initNotes();
