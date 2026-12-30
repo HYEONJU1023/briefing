@@ -1,10 +1,13 @@
 'use strict';
 const $id=id=>document.getElementById(id),send=(type,data)=>window.ganadiSend(type,data);
 const names=['할 일','달력','브리핑','메모','뽀모도로'];
+// 손가락으로 쓰는 기기(휴대폰)에서는 입력칸을 직접 눌렀을 때만 키보드가 뜨도록, 알아서 입력칸을 잡지 않는다
+const touchDevice=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches;
+const autoFocus=box=>{if(!touchDevice)box.focus()};
 let state={todos:[],marks:{},notes:[],noteId:'',due:0,draftMinutes:0},active=0;
 function save(){send('save',state);queueSync()}
 function restore(data){Object.assign(state,data);initNotes();renderTodos();drawMonth();state.due=0;state.draftMinutes=0;initPomo();syncStart()}
-function showTab(i){active=i;document.querySelectorAll('section').forEach((el,n)=>el.hidden=n!==i);$id('titleText').textContent=names[i];if(i===0)$id('todo').focus();if(i===3)$id('memo').focus();if(typeof markTab==='function')markTab(i);if(i===2)loadBriefing();if(i===4&&typeof drawPomo==='function')drawPomo()}
+function showTab(i){active=i;document.querySelectorAll('section').forEach((el,n)=>el.hidden=n!==i);$id('titleText').textContent=names[i];if(i===0)autoFocus($id('todo'));if(i===3)autoFocus($id('memo'));if(typeof markTab==='function')markTab(i);if(i===2)loadBriefing();if(i===4&&typeof drawPomo==='function')drawPomo()}
 // 가나디를 클릭해 나오는 메뉴(exe 안의 글자와 순서도 탭과 같게 고쳐 둠)의 번호가 그대로 탭 번호다.
 function openTool(n){showTab(n>=0&&n<5?n:0)}
 function renderTodos(){let list=$id('list');list.replaceChildren();state.todos.forEach((item,i)=>{let li=document.createElement('li'),box=document.createElement('input'),label=document.createElement('label'),del=document.createElement('button');li.classList.toggle('done',item.done);box.type='checkbox';box.id='task'+i;box.checked=item.done;label.htmlFor=box.id;label.textContent=item.text;del.textContent='×';del.setAttribute('aria-label',item.text+' 삭제');box.onchange=()=>{item.done=box.checked;save();renderTodos()};del.onclick=()=>{state.todos.splice(i,1);save();renderTodos()};li.append(box,label,del);list.append(li)});$id('count').textContent=state.todos.length?'완료 '+state.todos.filter(t=>t.done).length+' / '+state.todos.length:'아직 등록한 할 일이 없어요.'}
@@ -316,10 +319,10 @@ function drawNoteTabs(){
   const b=el('button',n.id===state.noteId?'main':'',noteLabel(n));
   b.setAttribute('role','tab');b.setAttribute('aria-selected',n.id===state.noteId);
   b.dataset.id=n.id;
-  b.onclick=()=>{if(dragJustEnded)return;state.noteId=n.id;send('save',state);drawNotes();$id('memo').focus()};box.append(b);
+  b.onclick=()=>{if(dragJustEnded)return;state.noteId=n.id;send('save',state);drawNotes();autoFocus($id('memo'))};box.append(b);
  });
  const add=el('button','','＋');add.setAttribute('aria-label','새 메모');
- add.onclick=()=>{const n=curNote();if(!n||n.title||n.text)newNote();drawNotes();$id('noteTitle').focus()};
+ add.onclick=()=>{const n=curNote();if(!n||n.title||n.text)newNote();drawNotes();autoFocus($id('noteTitle'))};
  box.append(add);
 }
 function drawNotes(){
