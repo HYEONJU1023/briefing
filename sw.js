@@ -5,6 +5,7 @@ self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{
  if(e.request.method!=='GET')return;
  const key=new URL(e.request.url);key.search='';
+ if(key.origin!==location.origin)return;   // 동기화(api.github.com)는 저장해 두지 않고 항상 직접 주고받는다
  e.respondWith(fetch(e.request).then(r=>{
   if(r.ok){const copy=r.clone();caches.open(CACHE).then(c=>c.put(key.href,copy))}
   return r;

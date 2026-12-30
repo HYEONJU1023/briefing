@@ -2,13 +2,13 @@
 const $id=id=>document.getElementById(id),send=(type,data)=>window.ganadiSend(type,data);
 const names=['할 일','달력','브리핑','모눈 메모장','뽀모도로'];
 let state={todos:[],marks:{},memo:'',due:0,draftMinutes:0},active=0;
-function save(){send('save',state)}
-function restore(data){Object.assign(state,data);$id('memo').value=state.memo;renderTodos();drawMonth();state.due=0;state.draftMinutes=0;initPomo()}
+function save(){send('save',state);queueSync()}
+function restore(data){Object.assign(state,data);$id('memo').value=state.memo;renderTodos();drawMonth();state.due=0;state.draftMinutes=0;initPomo();syncStart()}
 function showTab(i){active=i;document.querySelectorAll('section').forEach((el,n)=>el.hidden=n!==i);$id('titleText').textContent=names[i];if(i===0)$id('todo').focus();if(i===3)$id('memo').focus();if(typeof markTab==='function')markTab(i);if(i===2)loadBriefing();if(i===4&&typeof drawPomo==='function')drawPomo()}
 // 가나디를 클릭해 나오는 메뉴(exe 안의 글자와 순서도 탭과 같게 고쳐 둠)의 번호가 그대로 탭 번호다.
 function openTool(n){showTab(n>=0&&n<5?n:0)}
 function renderTodos(){let list=$id('list');list.replaceChildren();state.todos.forEach((item,i)=>{let li=document.createElement('li'),box=document.createElement('input'),label=document.createElement('label'),del=document.createElement('button');li.classList.toggle('done',item.done);box.type='checkbox';box.id='task'+i;box.checked=item.done;label.htmlFor=box.id;label.textContent=item.text;del.textContent='×';del.setAttribute('aria-label',item.text+' 삭제');box.onchange=()=>{item.done=box.checked;save();renderTodos()};del.onclick=()=>{state.todos.splice(i,1);save();renderTodos()};li.append(box,label,del);list.append(li)});$id('count').textContent=state.todos.length?'완료 '+state.todos.filter(t=>t.done).length+' / '+state.todos.length:'아직 등록한 할 일이 없어요.'}
-$id('add').onsubmit=e=>{e.preventDefault();let text=$id('todo').value.trim();if(!text)return;state.todos.push({text,done:false});$id('todo').value='';save();renderTodos()};
+$id('add').onsubmit=e=>{e.preventDefault();let text=$id('todo').value.trim();if(!text)return;state.todos.push({id:newId(),text,done:false});$id('todo').value='';save();renderTodos()};
 $id('memo').oninput=e=>{state.memo=e.target.value;save()};
 const pad=x=>String(x).padStart(2,'0'),dateKey=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-');
 let selected=new Date(),page=new Date(selected.getFullYear(),selected.getMonth(),1);
@@ -62,7 +62,7 @@ function loadBriefing(){
 function drawBriefing(){
  const body=$id('briefBody'),day=briefDays[briefIndex];body.replaceChildren();
  $id('briefPrev').disabled=briefIndex>=briefDays.length-1;$id('briefNext').disabled=briefIndex<=0;
- if(!day){$id('briefDate').textContent='';body.append(el('p','hint','아직 브리핑이 없어요. 매일 오전 9시에 도착해요.'));return}
+ if(!day){$id('briefDate').textContent='';body.append(el('p','hint','아직 브리핑이 없어요. 매일 오전 7시에 도착해요.'));return}
  $id('briefDate').textContent=day.label;
  body.append(el('p','brief-head',day.headline));
  for(const sec of day.sections){
@@ -146,3 +146,140 @@ document.querySelectorAll('#pomoPresets button').forEach(b=>b.onclick=()=>{
  save();drawPomo();
 });
 initPomo();setInterval(tickPomo,500);
+
+
+/* ---- 기기 동기화: 할 일·달력·메모를 내 GitHub 비공개 저장소의 workspace.json 한 파일에 두고 PC 와 휴대폰이 함께 쓴다 ----
+   연결 정보(저장소 이름, 토큰)와 마지막으로 맞춘 내용(base)은 state.sync 에 들어 이 기기에만 저장되고, 저장소에는 올라가지 않는다.
+   뽀모도로는 기기마다 따로 돈다. */
+const SYNC_API='https://api.github.com/repos/',SYNC_FILE='workspace.json',SYNC_NOTE='\n\n── 다른 기기에서 쓴 내용 ──\n';
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+let syncBusy=false,syncAgain=false,syncTimer=0,syncError='';
+function ensureIds(){let changed=false;state.todos.forEach(t=>{if(!t.id){t.id=newId();changed=true}});return changed}
+// 저장소에서 읽은 것이든 이 기기 것이든, 같이 쓰는 세 가지만 정해진 모양으로 추린다
+function cleanData(d){
+ d=d&&typeof d==='object'?d:{};
+ const todos=(Array.isArray(d.todos)?d.todos:[]).filter(t=>t&&typeof t.text==='string'&&t.text).slice(0,2000).map(t=>({id:String(t.id||newId()),text:t.text.slice(0,300),done:!!t.done}));
+ const marks={},src=d.marks&&typeof d.marks==='object'?d.marks:{};
+ Object.keys(src).filter(k=>/^\d{4}-\d\d-\d\d$/.test(k)).sort().forEach(k=>{marks[k]=String(src[k]||'')});
+ return {todos,marks,memo:typeof d.memo==='string'?d.memo:''};
+}
+// L: 이 기기, R: 저장소, B: 지난번에 맞춘 내용. 양쪽에서 따로 고친 것을 둘 다 살린다(같은 것을 둘 다 고쳤으면 이 기기 쪽).
+function mergeData(L,R,B){
+ B=B||{todos:[],marks:{},memo:''};
+ const inB=new Map(B.todos.map(t=>[t.id,t])),inR=new Map(R.todos.map(t=>[t.id,t])),mine=L.todos.map(t=>({...t}));
+ // 처음 맞출 때 양쪽에 같은 글의 할 일이 있으면 하나로 본다
+ for(const t of mine){
+  if(inR.has(t.id)||inB.has(t.id))continue;
+  const twin=R.todos.find(r=>r.text===t.text&&!inB.has(r.id)&&!mine.some(x=>x.id===r.id));
+  if(twin)t.id=twin.id;
+ }
+ const inL=new Map(mine.map(t=>[t.id,t])),todos=[];
+ for(const r of R.todos){
+  const l=inL.get(r.id),b=inB.get(r.id);
+  if(l)todos.push({id:r.id,text:l.text,done:b?(l.done===b.done?r.done:l.done):(l.done||r.done)});
+  else if(!b)todos.push({...r});          // 다른 기기에서 새로 넣은 것 (b 가 있으면 이 기기에서 지운 것)
+ }
+ for(const l of mine)if(!inR.has(l.id)&&!inB.has(l.id))todos.push(l);   // 이 기기에서 새로 넣은 것
+ const marks={};
+ for(const k of [...new Set([...Object.keys(L.marks),...Object.keys(R.marks)])].sort()){
+  const l=L.marks[k],v=l===B.marks[k]?R.marks[k]:l;
+  if(v!==undefined)marks[k]=v;
+ }
+ const l=L.memo,r=R.memo,b=B.memo;
+ return {todos,marks,memo:l===b?r:(r===b||r===l)?l:l+SYNC_NOTE+r};
+}
+const b64=s=>{const u=new TextEncoder().encode(s);let x='';for(let i=0;i<u.length;i+=8192)x+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(x)};
+const unb64=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,'')),ch=>ch.charCodeAt(0)));
+async function syncCall(c,method,body){
+ let r;
+ try{r=await fetch(SYNC_API+c.repo+'/contents/'+SYNC_FILE,{method,cache:'no-store',headers:{Authorization:'Bearer '+c.token,Accept:'application/vnd.github+json'},body:body?JSON.stringify(body):undefined})}
+ catch(e){throw new Error('인터넷에 연결되지 않았어요')}
+ if(r.status===401)throw new Error('토큰이 맞지 않거나 기한이 지났어요');
+ if(r.status===403)throw new Error('토큰에 이 저장소를 쓸 권한이 없어요');
+ return r;
+}
+async function syncRead(c){
+ const r=await syncCall(c,'GET');
+ if(r.status===404)return {data:null,sha:null};
+ if(!r.ok)throw new Error('저장소를 읽지 못했어요 ('+r.status+')');
+ const j=await r.json();
+ try{return {data:cleanData(JSON.parse(unb64(j.content))),sha:j.sha}}
+ catch(e){throw new Error('저장소의 '+SYNC_FILE+' 내용을 읽을 수 없어요')}
+}
+async function syncWrite(c,data,sha){
+ const body={message:'sync',content:b64(JSON.stringify(data))};if(sha)body.sha=sha;
+ const r=await syncCall(c,'PUT',body);
+ if(r.status===409||r.status===422)return false;        // 그 사이 다른 기기가 먼저 올림 → 다시 읽어서 합친다
+ if(r.status===404)throw new Error('저장소를 찾지 못했어요. 이름과 토큰 권한을 확인해 주세요');
+ if(!r.ok)throw new Error('저장소에 올리지 못했어요 ('+r.status+')');
+ return true;
+}
+function applyShared(next,now){
+ if(!same(next.todos,now.todos)){state.todos=next.todos;renderTodos()}
+ if(!same(next.marks,now.marks)){
+  const typing=document.activeElement===nameField,typed=nameField.value;
+  state.marks=next.marks;drawMonth();if(typing)nameField.value=typed;
+ }
+ if(next.memo!==now.memo){
+  const m=$id('memo'),at=m.selectionStart;state.memo=next.memo;m.value=next.memo;
+  if(document.activeElement===m){try{m.setSelectionRange(at,at)}catch(e){}}
+ }
+}
+async function syncNow(){
+ const c=state.sync;
+ if(!c||!c.repo||!c.token)return;
+ if(syncBusy){syncAgain=true;return}
+ syncBusy=true;clearTimeout(syncTimer);syncLabel();
+ try{
+  for(let attempt=0;;attempt++){
+   ensureIds();
+   const snap=cleanData(state),got=await syncRead(c);
+   const merged=got.data?mergeData(snap,got.data,c.base):snap;
+   if((!got.data||!same(merged,got.data))&&!(await syncWrite(c,merged,got.sha))){
+    if(attempt<3)continue;
+    throw new Error('다른 기기와 계속 겹쳐서 올리지 못했어요');
+   }
+   if(state.sync!==c)return;                               // 기다리는 동안 연결을 끊었거나 바꿈
+   // 주고받는 동안 이 기기에서 더 고친 것이 있으면 그것도 살린다
+   const now=cleanData(state),next=same(now,snap)?merged:mergeData(now,merged,snap);
+   c.base=JSON.parse(JSON.stringify(merged));c.last=Date.now();applyShared(next,now);   // base 는 화면 자료와 따로 떨어진 사본이어야 한다
+   if(!same(next,merged))syncAgain=true;
+   break;
+  }
+  syncError='';
+ }catch(e){syncError=e.message||'동기화 실패'}
+ finally{
+  syncBusy=false;send('save',state);syncLabel();
+  if(syncAgain){syncAgain=false;if(!syncError)queueSync()}
+ }
+}
+function queueSync(){if(!state.sync||!state.sync.token)return;clearTimeout(syncTimer);syncTimer=setTimeout(syncNow,2500)}
+function syncLabel(){
+ const c=state.sync,on=c&&c.token,t=on&&c.last?new Date(c.last):null,when=t?pad(t.getHours())+':'+pad(t.getMinutes()):'';
+ $id('syncOpen').textContent=!on?'동기화 꺼짐':syncBusy?'동기화 중…':syncError?'동기화 실패':when?'동기화됨 '+when:'동기화 켜짐';
+ $id('syncState').textContent=!on?'아직 연결하지 않았어요.':syncBusy?'맞추는 중이에요…':syncError?syncError:when?'마지막으로 맞춘 시각 '+when:'연결됐어요.';
+ $id('syncOff').hidden=!on;
+}
+function syncStart(){if(ensureIds())send('save',state);syncLabel();syncNow()}
+$id('syncOpen').onclick=()=>{
+ const c=state.sync||{};
+ $id('syncRepo').value=c.repo||'';$id('syncToken').value='';
+ $id('syncToken').placeholder=c.token?'토큰 저장됨 (바꿀 때만 입력)':'접근 토큰 (github_pat_…)';
+ syncLabel();$id('syncBox').showModal();
+};
+$id('syncSave').onclick=()=>{
+ const old=state.sync||{};
+ const repo=$id('syncRepo').value.trim().replace(/^https?:\/\/github\.com\//,'').replace(/\.git$/,'').replace(/\/+$/,'');
+ const token=$id('syncToken').value.trim()||old.token||'';
+ if(!/^[\w.-]+\/[\w.-]+$/.test(repo)){$id('syncState').textContent='저장소는 아이디/저장소이름 꼴로 적어 주세요.';return}
+ if(!token){$id('syncState').textContent='접근 토큰을 넣어 주세요.';return}
+ state.sync={repo,token,base:repo===old.repo?old.base||null:null,last:repo===old.repo?old.last||0:0};
+ $id('syncToken').value='';syncError='';send('save',state);syncNow();
+};
+$id('syncOff').onclick=()=>{delete state.sync;syncError='';clearTimeout(syncTimer);send('save',state);syncLabel()};
+$id('syncClose').onclick=()=>$id('syncBox').close();
+// 창을 다시 볼 때와 보고 있는 동안 1분마다 다른 기기의 변경을 가져오고, 창을 떠날 때는 밀린 변경을 바로 올린다
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'||syncTimer)syncNow()});
+setInterval(()=>{if(document.visibilityState==='visible')syncNow()},60000);
+syncLabel();
