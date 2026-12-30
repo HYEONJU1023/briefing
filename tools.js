@@ -198,6 +198,9 @@ function mergeData(L,R,B){
   else if(!b||!same(r,b))notes.push({...r});
  }
  for(const l of L.notes)if(!nR.has(l.id)&&(!nB.has(l.id)||!same(l,nB.get(l.id))))notes.push({...l});
+ // 순서: 이 기기에서 탭을 옮겼으면 이 기기 순서를, 아니면 저장소 순서를 따른다 (새로 생긴 장은 뒤에 붙는다)
+ const lIds=L.notes.map(n=>n.id),at=new Map(lIds.map((id,i)=>[id,i])),rank=n=>at.has(n.id)?at.get(n.id):1e9;
+ if(!same(lIds.filter(id=>nB.has(id)),B.notes.map(n=>n.id).filter(id=>nL.has(id))))notes.sort((a,b)=>rank(a)-rank(b));
  return {todos,marks,notes};
 }
 const b64=s=>{const u=new TextEncoder().encode(s);let x='';for(let i=0;i<u.length;i+=8192)x+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(x)};
@@ -323,12 +326,25 @@ function drawNotes(){
  drawNoteTabs();
  if(t.value!==(n?n.title:''))t.value=n?n.title:'';
  if(m.value!==(n?n.text:''))m.value=n?n.text:'';
- $id('noteDel').hidden=!n;disarmDel();
+ noteButtons();disarmDel();
 }
 function newNote(){const n={id:newId(),title:'',text:''};state.notes.push(n);state.noteId=n.id;save();return n}
 // 메모가 한 장도 없을 때 쓰기 시작하면 그때 첫 장을 만든다
-function editNote(){const n=curNote()||newNote();n.title=$id('noteTitle').value.slice(0,40);n.text=$id('memo').value;$id('noteDel').hidden=false;save();drawNoteTabs()}
+function editNote(){const n=curNote()||newNote();n.title=$id('noteTitle').value.slice(0,40);n.text=$id('memo').value;noteButtons();save();drawNoteTabs()}
 $id('noteTitle').oninput=editNote;$id('memo').oninput=editNote;
+function noteButtons(){
+ const i=state.notes.indexOf(curNote());
+ $id('noteDel').hidden=$id('noteLeft').hidden=$id('noteRight').hidden=i<0;
+ $id('noteLeft').disabled=i<=0;$id('noteRight').disabled=i>=state.notes.length-1;
+}
+// 보고 있는 메모의 탭을 왼쪽·오른쪽으로 한 칸 옮긴다
+function moveNote(step){
+ const n=curNote(),i=state.notes.indexOf(n),j=i+step;
+ if(!n||j<0||j>=state.notes.length)return;
+ state.notes.splice(i,1);state.notes.splice(j,0,n);save();drawNotes();
+ const tab=$id('noteTabs').children[j];if(tab&&tab.scrollIntoView)tab.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+$id('noteLeft').onclick=()=>moveNote(-1);$id('noteRight').onclick=()=>moveNote(1);
 function disarmDel(){clearTimeout(delTimer);delTimer=0;$id('noteDel').textContent='지우기'}
 // 내용이 있는 메모는 한 번 더 눌러야 지워진다
 $id('noteDel').onclick=()=>{
